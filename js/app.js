@@ -27,6 +27,9 @@ import {
   APPROX_STORAGE_QUOTA_BYTES,
   STANDALONE_PACK_KEY,
   getStorageUsageBytes,
+  getCustomLessons,
+  addCustomLesson,
+  deleteCustomLesson,
   getLessonVocabPacks,
   getAllVocabPacks,
   findVocabPackById,
@@ -52,6 +55,11 @@ import {
   serializeExercisePackCsv,
   SAMPLE_VOCAB_TEXT,
   SAMPLE_EXERCISES_TEXT,
+  sanitizeLessonHtml,
+  parseFullLessonJson,
+  serializeFullLessonJson,
+  AI_LESSON_PROMPT,
+  SAMPLE_LESSON_JSON,
 } from "./packs.js";
 
 import { initTts, isTtsAvailable, speak, stopSpeaking } from "./tts.js";
@@ -126,6 +134,7 @@ const app = {
   },
   // Custom packs modal state
   packModal: null, // { lessonId, tab, draftName, draftText, preview, editingPackId, editingItemIdx }
+  lessonModal: null, // { draftText, preview, showPrompt }
   allVocabFlat: [],
 };
 
@@ -136,6 +145,7 @@ const $overlay = document.getElementById("overlay-root");
 const $toast = document.getElementById("toast-root");
 const $backupInput = document.getElementById("backup-file-input");
 const $packFileInput = document.getElementById("pack-file-input");
+const $lessonFileInput = document.getElementById("lesson-file-input");
 
 function esc(str) {
   return String(str ?? "")
@@ -166,12 +176,29 @@ function persist() {
   return res.ok;
 }
 
+function parseLessonId(raw) {
+  const s = String(raw ?? "").trim();
+  if (s.startsWith("u_")) return s;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : s;
+}
+
+function getAllLessons() {
+  return [...app.core.lessons, ...getCustomLessons(app.state)];
+}
+
 function getLessonMeta(id) {
-  return app.core.lessons.find((l) => l.id === Number(id)) || null;
+  const key = String(id);
+  return getAllLessons().find((l) => String(l.id) === key) || null;
 }
 
 function getBuiltinExercises(id) {
-  return app.exercises.lessons[String(id)] || [];
+  const key = String(id);
+  if (key.startsWith("u_")) {
+    const custom = getCustomLessons(app.state).find((l) => String(l.id) === key);
+    return custom ? custom.exercises : [];
+  }
+  return app.exercises.lessons[key] || [];
 }
 
 /**
@@ -316,8 +343,9 @@ function parseHash() {
   const raw = (location.hash || "#/lessons").replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean);
   if (parts[0] === "lesson" && parts[1]) {
-    const id = parseInt(parts[1], 10);
-    if (id >= 1 && id <= app.core.lessons.length) {
+    const rawId = decodeURIComponent(parts[1]);
+    const id = parseLessonId(rawId);
+    if (getLessonMeta(id)) {
       return { view: "trainer", lessonId: id };
     }
   }
@@ -432,68 +460,83 @@ function renderMainChrome(subtitle = "Базовый курс + IELTS") {
 // ─── View 1: Lessons List ───────────────────────────────────────────────────
 
 function renderLessonsView() {
-  const g = getGlobalStats(app.state, app.core.lessons.length);
+  const allLessons = getAllLessons();
+  const g = getGlobalStats(app.state, allLessons.map((l) => l.id));
   const f = app.lessonsFilter;
-  const allLessons = app.core.lessons;
   const counts = {
     all: allLessons.length,
-    "4.53": allLessons.filter((l) => l.source === "4.53").length,
-    "3.23": allLessons.filter((l) => l.source === "3.23").length,
-    IELTS: allLessons.filter((l) => l.source === "IELTS").length,
+    "4.53": allLessons.filter((l) => !l.is_custom && l.source === "4.53").length,
+    "3.23": allLessons.filter((l) => !l.is_custom && l.source === "3.23").length,
+    IELTS: allLessons.filter((l) => !l.is_custom && l.source === "IELTS").length,
+    custom: allLessons.filter((l) => l.is_custom).length,
   };
-  const visible = f === "all" ? allLessons : allLessons.filter((l) => l.source === f);
+  const visible =
+    f === "all"
+      ? allLessons
+      : f === "custom"
+      ? allLessons.filter((l) => l.is_custom)
+      : allLessons.filter((l) => !l.is_custom && l.source === f);
   const lastLesson = app.state.last_lesson_id ? getLessonMeta(app.state.last_lesson_id) : null;
 
   const chips = [
     { id: "all", label: `Все (${counts.all})` },
-    { id: "4.53", label: `База 4.53 (${counts["4.53"]})` },
+    { id: "4.53", label: `4.53 (${counts["4.53"]})` },
     { id: "3.23", label: `3.23 (${counts["3.23"]})` },
     { id: "IELTS", label: `IELTS (${counts.IELTS})` },
+    { id: "custom", label: `Мои (${counts.custom})` },
   ];
 
-  const rowsHtml = visible
-    .map((l) => {
-      const st = computeLessonStats(app.state, l.id);
-      const badgeCls = !st.started ? "unstarted" : st.mastered ? "mastered" : "progress";
-      const badgeTxt = !st.started ? "" : st.scoreText;
-      const srcTag =
-        l.source === "3.23"
-          ? '<span class="source-tag source-tag--323">3.23</span>'
-          : l.source === "IELTS"
-          ? '<span class="source-tag source-tag--ielts">IELTS</span>'
-          : "";
-      const cs = getLessonCustomSummary(app.state, l.id);
-      const customTag = cs.hasCustomSources
-        ? `<span class="source-tag source-tag--custom">${
-            cs.activeExercisePackCount + cs.activeVocabPackCount > 0
-              ? `свои +${cs.activeExercisePackCount + cs.activeVocabPackCount}`
-              : "свои"
-          }</span>`
-        : cs.totalPacks > 0
-        ? `<span class="source-tag source-tag--custom" style="opacity:0.6;">+${cs.totalPacks}</span>`
-        : "";
-      const metaLine = st.started
-        ? `<div class="lesson-row-meta">точность ${st.accuracy}% · ответов ${st.totalAnswered}${
-            st.mistakeCount > 0 ? ` · <span class="err-count">ошибок: ${st.mistakeCount}</span>` : ""
-          }</div>`
-        : "";
-      return `
-        <button class="lesson-row" data-action="open-lesson-sheet" data-lesson-id="${l.id}">
-          <div class="score-badge ${badgeCls}">${badgeTxt}</div>
-          <div class="lesson-row-body">
-            <div class="lesson-row-title-line">
-              <span class="lesson-row-name">${esc(l.name)}</span>
-              ${srcTag}
-              ${customTag}
-            </div>
-            <div class="lesson-row-desc">${esc(l.title)}</div>
-            ${metaLine}
-          </div>
-          ${ICONS.chevron}
-        </button>
-      `;
-    })
-    .join("");
+  const rowsHtml =
+    visible.length === 0
+      ? `<div class="empty-state text-sm" style="padding:32px 16px;">
+          <div style="font-size:16px;font-weight:600;color:var(--color-text);">У вас пока нет своих уроков</div>
+          <div>Загрузите JSON-файл урока (например, сгенерированный AI) с теорией, подсказками, словарём и упражнениями.</div>
+          <button class="btn btn--primary btn--sm mt-8" data-action="open-create-lesson">${ICONS.plus}<span>Загрузить урок (.json)</span></button>
+        </div>`
+      : visible
+          .map((l) => {
+            const st = computeLessonStats(app.state, l.id);
+            const badgeCls = !st.started ? "unstarted" : st.mastered ? "mastered" : "progress";
+            const badgeTxt = !st.started ? "" : st.scoreText;
+            const srcTag = l.is_custom
+              ? `<span class="source-tag source-tag--custom">${esc(l.source || "AI")}</span>`
+              : l.source === "3.23"
+              ? '<span class="source-tag source-tag--323">3.23</span>'
+              : l.source === "IELTS"
+              ? '<span class="source-tag source-tag--ielts">IELTS</span>'
+              : "";
+            const cs = getLessonCustomSummary(app.state, l.id);
+            const customTag = cs.hasCustomSources
+              ? `<span class="source-tag source-tag--custom">${
+                  cs.activeExercisePackCount + cs.activeVocabPackCount > 0
+                    ? `свои +${cs.activeExercisePackCount + cs.activeVocabPackCount}`
+                    : "свои"
+                }</span>`
+              : cs.totalPacks > 0
+              ? `<span class="source-tag source-tag--custom" style="opacity:0.6;">+${cs.totalPacks}</span>`
+              : "";
+            const metaLine = st.started
+              ? `<div class="lesson-row-meta">точность ${st.accuracy}% · ответов ${st.totalAnswered}${
+                  st.mistakeCount > 0 ? ` · <span class="err-count">ошибок: ${st.mistakeCount}</span>` : ""
+                }</div>`
+              : "";
+            return `
+              <button class="lesson-row" data-action="open-lesson-sheet" data-lesson-id="${esc(l.id)}">
+                <div class="score-badge ${badgeCls}">${badgeTxt}</div>
+                <div class="lesson-row-body">
+                  <div class="lesson-row-title-line">
+                    <span class="lesson-row-name">${esc(l.name)}</span>
+                    ${srcTag}
+                    ${customTag}
+                  </div>
+                  <div class="lesson-row-desc">${esc(l.title)}</div>
+                  ${metaLine}
+                </div>
+                ${ICONS.chevron}
+              </button>
+            `;
+          })
+          .join("");
 
   const resumeBar = lastLesson
     ? `
@@ -503,7 +546,7 @@ function renderLessonsView() {
             <div class="resume-label">Продолжить обучение</div>
             <div class="resume-title">${esc(lastLesson.name)} — ${esc(lastLesson.title)}</div>
           </div>
-          <button class="btn btn--primary btn--sm" data-action="resume-lesson" data-lesson-id="${lastLesson.id}">
+          <button class="btn btn--primary btn--sm" data-action="resume-lesson" data-lesson-id="${esc(lastLesson.id)}">
             ${ICONS.play}
             <span>Продолжить</span>
           </button>
@@ -521,7 +564,10 @@ function renderLessonsView() {
           <span class="summary-stat">сегодня: <strong>${g.todayCount}</strong></span>
           ${g.streakCount > 0 ? `<span class="summary-stat">серия: <strong>${g.streakCount} дн.</strong></span>` : ""}
         </div>
-        <span class="offline-pill${app.swOfflineReady ? "" : " pending"}">${app.swOfflineReady ? "Офлайн" : "Кэш…"}</span>
+        <div class="flex-row" style="gap:6px;flex-wrap:nowrap;">
+          <button class="btn btn--secondary btn--sm" style="min-height:30px;padding:0 10px;font-size:12px;" data-action="open-create-lesson">${ICONS.plus}<span>Урок</span></button>
+          <span class="offline-pill${app.swOfflineReady ? "" : " pending"}">${app.swOfflineReady ? "Офлайн" : "Кэш…"}</span>
+        </div>
       </div>
       <div class="chips-row">
         ${chips
@@ -547,12 +593,13 @@ function openLessonSheet(lessonId) {
   const activeExCount = getLessonExercisesWithMeta(l.id).length;
   const activeWordCount = getLessonActiveWordCount(l.id);
   const badgeCls = !st.started ? "unstarted" : st.mastered ? "mastered" : "progress";
-  const srcTag =
-    l.source === "3.23"
-      ? '<span class="source-tag source-tag--323">3.23</span>'
-      : l.source === "IELTS"
-      ? '<span class="source-tag source-tag--ielts">IELTS</span>'
-      : "";
+  const srcTag = l.is_custom
+    ? `<span class="source-tag source-tag--custom">${esc(l.source || "AI")}</span>`
+    : l.source === "3.23"
+    ? '<span class="source-tag source-tag--323">3.23</span>'
+    : l.source === "IELTS"
+    ? '<span class="source-tag source-tag--ielts">IELTS</span>'
+    : "";
   const customInfo =
     cs.totalPacks > 0 ? ` (${cs.exercisePackCount} упр. · ${cs.vocabPackCount} сл.)` : "";
 
@@ -571,29 +618,37 @@ function openLessonSheet(lessonId) {
         </div>
       </div>
     </div>
-    <button class="btn btn--primary btn--block mt-8" data-action="sheet-start" data-lesson-id="${l.id}">
+    <button class="btn btn--primary btn--block mt-8" data-action="sheet-start" data-lesson-id="${esc(l.id)}">
       ${ICONS.play}
       <span>${st.started ? "Продолжить урок" : "Начать урок"}</span>
     </button>
-    <button class="btn btn--secondary btn--block" data-action="sheet-mistakes" data-lesson-id="${l.id}" ${st.mistakeCount === 0 ? "disabled" : ""}>
+    <button class="btn btn--secondary btn--block" data-action="sheet-mistakes" data-lesson-id="${esc(l.id)}" ${st.mistakeCount === 0 ? "disabled" : ""}>
       ${ICONS.refresh}
       <span>Повторить ошибки (${st.mistakeCount})</span>
     </button>
-    <button class="btn btn--outline btn--block" data-action="sheet-sources" data-lesson-id="${l.id}">
+    <button class="btn btn--outline btn--block" data-action="sheet-sources" data-lesson-id="${esc(l.id)}">
       ${ICONS.folder}
       <span>Свои словари и фразы${customInfo}</span>
     </button>
-    <button class="btn btn--outline btn--block" data-action="sheet-theory" data-lesson-id="${l.id}">
+    <button class="btn btn--outline btn--block" data-action="sheet-theory" data-lesson-id="${esc(l.id)}">
       ${ICONS.ref}
       <span>Теория урока</span>
     </button>
-    <button class="btn btn--outline btn--block" data-action="sheet-vocab" data-lesson-id="${l.id}">
+    <button class="btn btn--outline btn--block" data-action="sheet-vocab" data-lesson-id="${esc(l.id)}">
       ${ICONS.vocab}
       <span>Словарь урока (${activeWordCount} слов)</span>
     </button>
     ${
+      l.is_custom
+        ? `<div class="editor-two-col">
+            <button class="btn btn--outline btn--sm" data-action="sheet-export-lesson" data-lesson-id="${esc(l.id)}">${ICONS.download}<span>Экспорт JSON</span></button>
+            <button class="btn btn--danger btn--sm" data-action="sheet-delete-lesson" data-lesson-id="${esc(l.id)}">${ICONS.trash}<span>Удалить урок</span></button>
+          </div>`
+        : ""
+    }
+    ${
       st.started
-        ? `<button class="btn btn--ghost btn--block" style="color:var(--color-error);" data-action="sheet-reset" data-lesson-id="${l.id}">Сбросить оценку урока</button>`
+        ? `<button class="btn btn--ghost btn--block" style="color:var(--color-error);" data-action="sheet-reset" data-lesson-id="${esc(l.id)}">Сбросить оценку урока</button>`
         : ""
     }
   `;
@@ -1110,20 +1165,21 @@ function renderExamView() {
             <span class="text-sm muted">Выбрано: <b>${selectedSet.size}</b></span>
           </div>
           <div class="option-row">
-            <button class="chip" data-action="exam-preset" data-preset="all">Все (22)</button>
+            <button class="chip" data-action="exam-preset" data-preset="all">Все (${getAllLessons().length})</button>
             <button class="chip" data-action="exam-preset" data-preset="4.53">1–16</button>
             <button class="chip" data-action="exam-preset" data-preset="3.23">17–20</button>
             <button class="chip" data-action="exam-preset" data-preset="IELTS">21–22</button>
+            ${getCustomLessons(app.state).length > 0 ? `<button class="chip" data-action="exam-preset" data-preset="custom">Мои (${getCustomLessons(app.state).length})</button>` : ""}
             <button class="chip" data-action="exam-preset" data-preset="weak">Слабые &lt; 4.5</button>
           </div>
           <div class="exam-lesson-grid">
-            ${app.core.lessons
+            ${getAllLessons()
               .map((l) => {
-                const checked = selectedSet.has(l.id);
+                const checked = selectedSet.has(l.id) || [...selectedSet].some((id) => String(id) === String(l.id));
                 return `
                   <label class="exam-lesson-check${checked ? " checked" : ""}">
-                    <input type="checkbox" data-action="exam-toggle-lesson" data-lesson-id="${l.id}" ${checked ? "checked" : ""} />
-                    <span>${esc(l.name)}</span>
+                    <input type="checkbox" data-action="exam-toggle-lesson" data-lesson-id="${esc(l.id)}" ${checked ? "checked" : ""} />
+                    <span>${esc(l.name)}${l.is_custom ? " ★" : ""}</span>
                   </label>
                 `;
               })
@@ -1465,8 +1521,8 @@ function buildAllVocabFlat() {
       });
     }
   }
-  // 2. Lesson built-in + enabled lesson custom packs
-  for (const lesson of app.core.lessons) {
+  // 2. Lesson built-in + enabled lesson custom packs (including custom lessons)
+  for (const lesson of getAllLessons()) {
     const active = getLessonActiveSources(app.state, lesson.id).vocab;
     if (active.builtin) {
       for (const sub of lesson.vocabulary || []) {
@@ -1615,10 +1671,10 @@ function buildVocabFilterOptionsHtml(selectedVal, allPacks, includeDue) {
       : "";
 
   const lessonOpts = `<optgroup label="Уроки">
-    ${app.core.lessons
+    ${getAllLessons()
       .map(
         (l) =>
-          `<option value="${l.id}"${String(selectedVal) === String(l.id) ? " selected" : ""}>${esc(l.name)} (${getLessonActiveWordCount(l.id)})</option>`
+          `<option value="${esc(l.id)}"${String(selectedVal) === String(l.id) ? " selected" : ""}>${esc(l.name)}${l.is_custom ? " ★" : ""} (${getLessonActiveWordCount(l.id)})</option>`
       )
       .join("")}
   </optgroup>`;
@@ -2045,10 +2101,126 @@ function openCurrentHintModal() {
   const lesson = getLessonMeta(tr.lessonId);
   if (!lesson) return;
   const { engRaw, meta = {} } = tr.currentItem;
-  const hintKey = meta.h || lesson.about_html_key || "help_verb";
-  const template = app.core.html_docs[hintKey] || app.core.html_docs[lesson.about_html_key] || "";
+  const hintKey = meta.h || "";
+  let template = "";
+  if (lesson.is_custom) {
+    template =
+      (hintKey && lesson.hints?.[hintKey]) ||
+      lesson.hint_html ||
+      lesson.about_html ||
+      (hintKey && app.core.html_docs[hintKey]) ||
+      "<p>Подсказка для этого урока не добавлена.</p>";
+    template = sanitizeLessonHtml(template);
+  } else {
+    const key = hintKey || lesson.about_html_key || "help_verb";
+    template = app.core.html_docs[key] || app.core.html_docs[lesson.about_html_key] || "";
+  }
   const rendered = renderHintHtml(template, meta, app.core.reference, engRaw);
   openHtmlModal(`Подсказка — ${lesson.name}`, rendered);
+}
+
+// ─── Full Custom Lesson Upload Modal (AI JSON) ──────────────────────────────
+
+function openCreateLessonModal(keepDraft = false) {
+  if (!keepDraft || !app.lessonModal) {
+    app.lessonModal = {
+      draftText: "",
+      preview: null,
+      showPrompt: false,
+    };
+  }
+  const lm = app.lessonModal;
+
+  let previewHtml = "";
+  if (lm.preview) {
+    const pv = lm.preview;
+    if (pv.ok) {
+      const les = pv.lesson;
+      const sampleEx = les.exercises
+        .slice(0, 3)
+        .map((e) => `<li><b>${esc(e[0])}</b> — ${esc(e[1])}</li>`)
+        .join("");
+      previewHtml = `
+        <div class="preview-box ok">
+          <div><strong>Урок готов к добавлению:</strong> «${esc(les.title)}» <span class="source-tag source-tag--custom">${esc(les.source)}</span></div>
+          <div class="text-sm">
+            Упражнений: <b>${les.exercise_count}</b> ·
+            Слов: <b>${les.word_count}</b> ·
+            Теория: <b>${les.about_html ? "да" : "нет"}</b> ·
+            Подсказка: <b>${les.hint_html || Object.keys(les.hints).length > 0 ? "да" : "нет"}</b>
+            ${pv.skipped.length > 0 ? ` · пропущено: <b>${pv.skipped.length}</b>` : ""}
+          </div>
+          <ul style="margin:0;padding-left:18px;font-size:12.5px;">${sampleEx}</ul>
+          ${
+            pv.skipped.length > 0
+              ? `<ul class="preview-skip-list">${pv.skipped
+                  .slice(0, 6)
+                  .map((s) => `<li>Стр. ${s.line}: ${esc(s.reason)}</li>`)
+                  .join("")}</ul>`
+              : ""
+          }
+        </div>
+      `;
+    } else {
+      previewHtml = `
+        <div class="preview-box err">
+          <div><strong>Ошибка:</strong> ${esc(pv.error || "Невалидный JSON урока")}</div>
+          ${
+            pv.skipped?.length > 0
+              ? `<ul class="preview-skip-list">${pv.skipped
+                  .slice(0, 6)
+                  .map((s) => `<li>Стр. ${s.line}: ${esc(s.reason)}</li>`)
+                  .join("")}</ul>`
+              : ""
+          }
+        </div>
+      `;
+    }
+  }
+
+  const promptBlockHtml = lm.showPrompt
+    ? `
+      <div class="editor-add-box" style="margin-top:8px;">
+        <div class="flex-between">
+          <strong class="text-sm">Промпт-шаблон для AI</strong>
+          <button class="btn btn--primary btn--sm" data-action="lm-copy-prompt">Скопировать</button>
+        </div>
+        <textarea class="pack-textarea" readonly style="min-height:140px;font-size:11.5px;">${esc(AI_LESSON_PROMPT)}</textarea>
+      </div>
+    `
+    : "";
+
+  openOverlay(
+    `
+      <div class="modal-header">
+        <h2 class="modal-title">Загрузить новый урок (.json)</h2>
+        <button class="icon-btn icon-btn--dark" data-action="close-overlay" aria-label="Закрыть">${ICONS.close}</button>
+      </div>
+      <div class="modal-body">
+        ${renderStorageMeterHtml()}
+        <p class="text-sm muted" style="margin-top:0;">
+          Загрузите JSON-файл урока с теорией, подсказками, словарём, <code>word_bank</code> и упражнениями (можно сгенерировать через любой AI по готовому промпту).
+        </p>
+        <div class="flex-row" style="margin-bottom:8px;">
+          <button class="btn btn--secondary btn--sm" data-action="lm-trigger-file">${ICONS.upload}<span>Выбрать .json</span></button>
+          <button class="btn btn--outline btn--sm" data-action="lm-copy-prompt">Скопировать промпт для AI</button>
+          <button class="btn btn--outline btn--sm" data-action="lm-toggle-prompt">${lm.showPrompt ? "Скрыть промпт" : "Показать промпт"}</button>
+          <button class="btn btn--outline btn--sm" data-action="lm-fill-sample">Пример</button>
+        </div>
+        ${promptBlockHtml}
+        <textarea id="lm-draft-text" class="pack-textarea" style="min-height:170px;" placeholder='{\n  "type": "polyglot-lesson",\n  "title": "Тема урока",\n  "exercises": [["...", "..."]]\n}'>${esc(lm.draftText)}</textarea>
+        <div class="flex-row mt-8">
+          <button class="btn btn--outline btn--sm" data-action="lm-run-preview">Проверить и предпросмотреть</button>
+        </div>
+        ${previewHtml}
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn--outline btn--sm" data-action="close-overlay">Отмена</button>
+        <button class="btn btn--primary btn--sm" data-action="lm-save" ${!lm.preview?.ok ? "disabled" : ""}>Добавить урок</button>
+      </div>
+    `,
+    { wide: true }
+  );
 }
 
 // ─── Custom Packs & Sources Modals ──────────────────────────────────────────
@@ -2184,10 +2356,10 @@ function openCreatePackModal(lessonId, tab, keepDraft = false, { fromVocab = fal
         <label class="text-sm muted" style="display:block;margin:10px 0 4px;">Куда сохранить</label>
         <select id="pm-owner-select" class="select-control">
           <option value="${STANDALONE_PACK_KEY}"${String(pm.lessonId) === STANDALONE_PACK_KEY ? " selected" : ""}>Отдельный набор карточек (вкладка «Словарь»)</option>
-          ${app.core.lessons
+          ${getAllLessons()
             .map(
               (les) =>
-                `<option value="${les.id}"${String(pm.lessonId) === String(les.id) ? " selected" : ""}>Привязать к ${esc(les.name)}</option>`
+                `<option value="${esc(les.id)}"${String(pm.lessonId) === String(les.id) ? " selected" : ""}>Привязать к ${esc(les.name)}</option>`
             )
             .join("")}
         </select>
@@ -2439,12 +2611,15 @@ function refreshAfterSourceChange(lessonId) {
 function openLessonTheoryModal(lessonId) {
   const l = getLessonMeta(lessonId);
   if (!l) return;
-  const html = app.core.html_docs[l.about_html_key] || "<p>Теория недоступна.</p>";
+  const html = l.is_custom
+    ? sanitizeLessonHtml(l.about_html) || "<p>Теория для этого урока не добавлена.</p>"
+    : app.core.html_docs[l.about_html_key] || "<p>Теория недоступна.</p>";
   openHtmlModal(`Теория — ${l.name}: ${l.title}`, html);
 }
 
 async function openProfileModal() {
-  const g = getGlobalStats(app.state, app.core.lessons.length);
+  const allLessons = getAllLessons();
+  const g = getGlobalStats(app.state, allLessons.map((l) => l.id));
   const persisted = await isStoragePersisted();
   openOverlay(
     `
@@ -2454,7 +2629,7 @@ async function openProfileModal() {
       </div>
       <div class="modal-body">
         <div class="stats-grid">
-          <div class="stat-tile"><div class="stat-tile-value">${g.masteredCount} / ${app.core.lessons.length}</div><div class="stat-tile-label">Освоено уроков</div></div>
+          <div class="stat-tile"><div class="stat-tile-value">${g.masteredCount} / ${allLessons.length}</div><div class="stat-tile-label">Освоено уроков</div></div>
           <div class="stat-tile"><div class="stat-tile-value">${g.totalAnswered}</div><div class="stat-tile-label">Всего ответов</div></div>
           <div class="stat-tile"><div class="stat-tile-value">${g.accuracy}%</div><div class="stat-tile-label">Общая точность</div></div>
           <div class="stat-tile"><div class="stat-tile-value">${g.streakCount} дн.</div><div class="stat-tile-label">Серия занятий</div></div>
@@ -2658,6 +2833,21 @@ $packFileInput.addEventListener("change", async (e) => {
   }
 });
 
+$lessonFileInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    if (!app.lessonModal) app.lessonModal = { draftText: "", preview: null, showPrompt: false };
+    app.lessonModal.draftText = text;
+    app.lessonModal.preview = parseFullLessonJson(text);
+    openCreateLessonModal(true);
+  } catch {
+    showToast("Не удалось прочитать JSON-файл", 3500);
+  }
+});
+
 // ─── Master Render ──────────────────────────────────────────────────────────
 
 function render() {
@@ -2721,38 +2911,115 @@ document.addEventListener("click", (e) => {
       app.lessonsFilter = el.dataset.filter;
       renderLessonsView();
       break;
+    case "open-create-lesson":
+      openCreateLessonModal(false);
+      break;
     case "open-lesson-sheet":
-      openLessonSheet(Number(el.dataset.lessonId));
+      openLessonSheet(parseLessonId(el.dataset.lessonId));
       break;
     case "resume-lesson": {
-      const lid = Number(el.dataset.lessonId);
+      const lid = parseLessonId(el.dataset.lessonId);
       startLessonSession(lid, { mistakesOnly: false });
-      navigate(`#/lesson/${lid}`);
+      navigate(`#/lesson/${encodeURIComponent(lid)}`);
+      break;
+    }
+
+    // Lesson Upload Modal (AI JSON)
+    case "lm-trigger-file":
+      $lessonFileInput.click();
+      break;
+    case "lm-toggle-prompt":
+      if (!app.lessonModal) break;
+      {
+        const ta = document.getElementById("lm-draft-text");
+        if (ta) app.lessonModal.draftText = ta.value;
+      }
+      app.lessonModal.showPrompt = !app.lessonModal.showPrompt;
+      openCreateLessonModal(true);
+      break;
+    case "lm-copy-prompt":
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard
+          .writeText(AI_LESSON_PROMPT)
+          .then(() => showToast("Промпт для AI скопирован!"))
+          .catch(() => {
+            if (app.lessonModal) {
+              app.lessonModal.showPrompt = true;
+              openCreateLessonModal(true);
+            }
+            showToast("Скопируйте промпт из поля ниже");
+          });
+      } else {
+        if (app.lessonModal) {
+          app.lessonModal.showPrompt = true;
+          openCreateLessonModal(true);
+        }
+        showToast("Скопируйте промпт из поля ниже");
+      }
+      break;
+    case "lm-fill-sample":
+      if (!app.lessonModal) break;
+      app.lessonModal.draftText = SAMPLE_LESSON_JSON;
+      app.lessonModal.preview = parseFullLessonJson(SAMPLE_LESSON_JSON);
+      openCreateLessonModal(true);
+      break;
+    case "lm-run-preview": {
+      if (!app.lessonModal) break;
+      const ta = document.getElementById("lm-draft-text");
+      if (ta) app.lessonModal.draftText = ta.value;
+      app.lessonModal.preview = parseFullLessonJson(app.lessonModal.draftText);
+      openCreateLessonModal(true);
+      break;
+    }
+    case "lm-save": {
+      if (!app.lessonModal) break;
+      const ta = document.getElementById("lm-draft-text");
+      if (ta) app.lessonModal.draftText = ta.value;
+      const parsed = parseFullLessonJson(app.lessonModal.draftText);
+      if (!parsed.ok) {
+        app.lessonModal.preview = parsed;
+        openCreateLessonModal(true);
+        break;
+      }
+      const created = addCustomLesson(app.state, parsed.lesson, {
+        builtinCount: app.core.lessons.length,
+      });
+      // Auto-include in exam selection list
+      if (!app.examConfig.lessonIds.some((id) => String(id) === String(created.id))) {
+        app.examConfig.lessonIds.push(created.id);
+      }
+      if (persist()) {
+        showToast(`Добавлен «${created.name}: ${created.title}» (${created.exercise_count} упр.)`);
+      }
+      app.allVocabFlat = buildAllVocabFlat();
+      closeOverlay();
+      app.lessonsFilter = "all";
+      renderLessonsView();
       break;
     }
 
     // Lesson Sheet
     case "sheet-start": {
-      const lid = Number(el.dataset.lessonId);
+      const lid = parseLessonId(el.dataset.lessonId);
       closeOverlay();
       startLessonSession(lid, { mistakesOnly: false });
-      navigate(`#/lesson/${lid}`);
+      navigate(`#/lesson/${encodeURIComponent(lid)}`);
       break;
     }
     case "sheet-mistakes": {
-      const lid = Number(el.dataset.lessonId);
+      const lid = parseLessonId(el.dataset.lessonId);
       closeOverlay();
       startLessonSession(lid, { mistakesOnly: true });
-      navigate(`#/lesson/${lid}`);
+      navigate(`#/lesson/${encodeURIComponent(lid)}`);
       break;
     }
     case "sheet-sources": {
-      const lid = Number(el.dataset.lessonId);
+      const lid = parseLessonId(el.dataset.lessonId);
       openLessonSourcesModal(lid, "exercises");
       break;
     }
     case "sheet-theory":
-      openLessonTheoryModal(Number(el.dataset.lessonId));
+      openLessonTheoryModal(parseLessonId(el.dataset.lessonId));
       break;
     case "sheet-vocab": {
       const lid = el.dataset.lessonId;
@@ -2763,14 +3030,37 @@ document.addEventListener("click", (e) => {
       navigate("#/vocab");
       break;
     }
+    case "sheet-export-lesson": {
+      const lid = parseLessonId(el.dataset.lessonId);
+      const l = getLessonMeta(lid);
+      if (!l || !l.is_custom) break;
+      const safeName = l.title.replace(/[^a-zA-Zа-яА-ЯёЁ0-9_-]+/g, "_").slice(0, 40) || "lesson";
+      downloadTextFile(`polyglot-${safeName}.json`, serializeFullLessonJson(l), "application/json;charset=utf-8");
+      showToast("Урок экспортирован в JSON");
+      break;
+    }
+    case "sheet-delete-lesson": {
+      const lid = parseLessonId(el.dataset.lessonId);
+      const l = getLessonMeta(lid);
+      if (!l || !l.is_custom) break;
+      if (!window.confirm(`Удалить свой урок «${l.name}: ${l.title}» и весь его прогресс?`)) break;
+      deleteCustomLesson(app.state, lid);
+      app.examConfig.lessonIds = app.examConfig.lessonIds.filter((id) => String(id) !== String(lid));
+      persist();
+      app.allVocabFlat = buildAllVocabFlat();
+      closeOverlay();
+      renderLessonsView();
+      showToast(`Урок «${l.name}» удалён`);
+      break;
+    }
     case "sheet-reset": {
-      const lid = Number(el.dataset.lessonId);
-      if (window.confirm(`Сбросить всю оценку и ошибки для «Урок ${lid}»?`)) {
+      const lid = parseLessonId(el.dataset.lessonId);
+      if (window.confirm(`Сбросить всю оценку и ошибки для урока?`)) {
         resetLessonProgress(app.state, lid);
         persist();
         closeOverlay();
         renderLessonsView();
-        showToast(`Урок ${lid} сброшен`);
+        showToast("Оценка урока сброшена");
       }
       break;
     }
@@ -2877,14 +3167,16 @@ document.addEventListener("click", (e) => {
     // Exam actions
     case "exam-preset": {
       const p = el.dataset.preset;
-      if (p === "all") app.examConfig.lessonIds = app.core.lessons.map((l) => l.id);
+      const all = getAllLessons();
+      if (p === "all") app.examConfig.lessonIds = all.map((l) => l.id);
+      else if (p === "custom") app.examConfig.lessonIds = all.filter((l) => l.is_custom).map((l) => l.id);
       else if (p === "weak") {
-        const weak = app.core.lessons
+        const weak = all
           .filter((l) => computeLessonStats(app.state, l.id).score < 4.5)
           .map((l) => l.id);
         app.examConfig.lessonIds = weak;
       } else {
-        app.examConfig.lessonIds = app.core.lessons.filter((l) => l.source === p).map((l) => l.id);
+        app.examConfig.lessonIds = all.filter((l) => !l.is_custom && l.source === p).map((l) => l.id);
       }
       renderExamView();
       break;
@@ -3401,11 +3693,13 @@ document.addEventListener("change", (e) => {
     return;
   }
   if (t.dataset.action === "exam-toggle-lesson") {
-    const lid = Number(t.dataset.lessonId);
-    const set = new Set(app.examConfig.lessonIds);
-    if (t.checked) set.add(lid);
-    else set.delete(lid);
-    app.examConfig.lessonIds = [...set].sort((a, b) => a - b);
+    const lid = parseLessonId(t.dataset.lessonId);
+    const exists = app.examConfig.lessonIds.some((id) => String(id) === String(lid));
+    if (t.checked && !exists) {
+      app.examConfig.lessonIds.push(lid);
+    } else if (!t.checked && exists) {
+      app.examConfig.lessonIds = app.examConfig.lessonIds.filter((id) => String(id) !== String(lid));
+    }
     renderExamView();
     return;
   }
@@ -3428,6 +3722,10 @@ document.addEventListener("change", (e) => {
 // Input events (keyboard answer, live search)
 document.addEventListener("input", (e) => {
   const t = e.target;
+  if (t.id === "lm-draft-text" && app.lessonModal) {
+    app.lessonModal.draftText = t.value;
+    return;
+  }
   if (t.id === "pm-draft-name" && app.packModal) {
     app.packModal.draftName = t.value;
     return;
@@ -3608,6 +3906,7 @@ async function boot() {
     if (!coreRes.ok || !exRes.ok) throw new Error("Failed to fetch data");
     app.core = await coreRes.json();
     app.exercises = await exRes.json();
+    app.examConfig.lessonIds = getAllLessons().map((l) => l.id);
     app.allVocabFlat = buildAllVocabFlat();
   } catch (err) {
     $app.innerHTML = `

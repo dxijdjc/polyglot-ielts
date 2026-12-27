@@ -1,4 +1,4 @@
-const CACHE_NAME = "polyglot-ielts-v3";
+const CACHE_NAME = "polyglot-ielts-v4";
 
 const PRECACHE_URLS = [
   "./",

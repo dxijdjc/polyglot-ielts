@@ -28,6 +28,10 @@ import {
   addExercisePack,
   updateExercisePack,
   deleteExercisePack,
+  getCustomLessons,
+  addCustomLesson,
+  deleteCustomLesson,
+  getGlobalStats,
   getLessonActiveSources,
   setLessonActiveSources,
   getLessonCustomSummary,
@@ -46,6 +50,10 @@ import {
   serializeExercisePackCsv,
   SAMPLE_VOCAB_TEXT,
   SAMPLE_EXERCISES_TEXT,
+  sanitizeLessonHtml,
+  parseFullLessonJson,
+  serializeFullLessonJson,
+  SAMPLE_LESSON_JSON,
 } from "../js/packs.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -401,4 +409,74 @@ test("storage handles custom packs CRUD, active sources, stable mistake keys, SR
 
   deleteExercisePack(st, 1, ep.id);
   assert.equal(getLessonActiveSources(st, 1).exercises.builtin, true);
+});
+
+test("full custom lesson import/export, HTML sanitization, CRUD, and backup round-trip", () => {
+  // Sanitizer strips script/style/iframe/inline handlers/javascript URLs
+  const dirty = `<h3>Ok</h3><script>alert(1)</script><style>body{}</style><p onclick="evil()">Hi</p><a href="javascript:alert(2)">link</a></br>`;
+  const clean = sanitizeLessonHtml(dirty);
+  assert.ok(!clean.includes("<script"));
+  assert.ok(!clean.includes("<style"));
+  assert.ok(!clean.includes("onclick"));
+  assert.ok(!clean.includes("javascript:"));
+  assert.ok(clean.includes("<br/>"));
+  assert.ok(clean.includes("<h3>Ok</h3>"));
+
+  // Sample AI lesson parses cleanly
+  const res = parseFullLessonJson(SAMPLE_LESSON_JSON);
+  assert.equal(res.ok, true);
+  assert.equal(res.skipped.length, 0);
+  assert.equal(res.lesson.exercises.length, 6);
+  assert.equal(res.lesson.word_count, 5);
+  assert.ok(res.lesson.about_html.includes("Second Conditional"));
+  assert.ok(res.lesson.hint_html.includes("Past Simple"));
+
+  // Invalid DSL line skipped without failing the whole lesson
+  const partial = parseFullLessonJson(JSON.stringify({
+    title: "Mixed Lesson",
+    about_html: "<script>bad()</script><p>Theory</p>",
+    exercises: [
+      ["I {would} go.", "Я иду."],
+      ["Broken [bracket.", "Сломано."],
+    ],
+  }));
+  assert.equal(partial.ok, true);
+  assert.equal(partial.lesson.exercises.length, 1);
+  assert.equal(partial.skipped.length, 1);
+  assert.ok(!partial.lesson.about_html.includes("<script"));
+
+  // Storage CRUD + global stats + backup round-trip + cleanup on delete
+  const st = createDefaultState();
+  const created = addCustomLesson(st, res.lesson, { builtinCount: 22 });
+  assert.equal(created.name, "Урок 23");
+  assert.ok(created.id.startsWith("u_"));
+  assert.equal(getCustomLessons(st).length, 1);
+
+  recordAnswer(st, created.id, 0, true);
+  recordVocabReviewByKey(st, `${created.id}:if`, true, 1000);
+  assert.equal(st.last_lesson_id, created.id);
+  const g = getGlobalStats(st, [1, 2, created.id]);
+  assert.equal(g.totalAnswered, 1);
+
+  // Round-trip export/import of individual lesson JSON
+  const exported = serializeFullLessonJson(created);
+  const reParsed = parseFullLessonJson(exported);
+  assert.equal(reParsed.ok, true);
+  assert.equal(reParsed.lesson.title, created.title);
+  assert.equal(reParsed.lesson.exercises.length, 6);
+
+  // Round-trip full backup
+  const backup = exportBackupPayload(st);
+  const restored = validateBackupPayload(backup);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.state.custom_data.lessons.length, 1);
+  assert.equal(restored.state.custom_data.lessons[0].id, created.id);
+  assert.equal(restored.state.last_lesson_id, created.id);
+
+  // Delete cleans lesson, progress, and SRS keys
+  deleteCustomLesson(st, created.id);
+  assert.equal(getCustomLessons(st).length, 0);
+  assert.equal(st.lessons[created.id], undefined);
+  assert.equal(st.vocab_srs[`${created.id}:if`], undefined);
+  assert.equal(st.last_lesson_id, null);
 });

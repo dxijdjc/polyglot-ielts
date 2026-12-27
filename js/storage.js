@@ -59,6 +59,7 @@ export function createDefaultState() {
     settings: createDefaultSettings(),
     lessons: {},
     custom_data: {
+      lessons: [],
       vocab_packs: {},
       exercise_packs: {},
     },
@@ -148,8 +149,33 @@ function hydrateActiveSources(raw) {
 }
 
 function hydrateCustomData(raw) {
-  const out = { vocab_packs: {}, exercise_packs: {} };
+  const out = { lessons: [], vocab_packs: {}, exercise_packs: {} };
   if (!raw || typeof raw !== "object") return out;
+
+  if (Array.isArray(raw.lessons)) {
+    out.lessons = raw.lessons
+      .filter((l) => l && typeof l === "object" && typeof l.id === "string" && typeof l.title === "string" && Array.isArray(l.exercises))
+      .map((l) => ({
+        id: l.id,
+        name: String(l.name || "Свой урок").trim() || "Свой урок",
+        title: String(l.title).trim(),
+        source: String(l.source || "AI").trim().slice(0, 12) || "AI",
+        is_custom: true,
+        created_at: typeof l.created_at === "string" ? l.created_at : new Date().toISOString(),
+        about_html: typeof l.about_html === "string" ? l.about_html : "",
+        hint_html: typeof l.hint_html === "string" ? l.hint_html : "",
+        hints: l.hints && typeof l.hints === "object" && !Array.isArray(l.hints) ? l.hints : {},
+        vocabulary: Array.isArray(l.vocabulary) ? l.vocabulary : [],
+        word_bank: l.word_bank && typeof l.word_bank === "object" ? l.word_bank : { groups: [], items: [] },
+        exercises: l.exercises
+          .filter((it) => Array.isArray(it) && typeof it[0] === "string" && typeof it[1] === "string")
+          .map((it) => (it[2] && typeof it[2] === "object" ? [it[0], it[1], it[2]] : [it[0], it[1]])),
+        exercise_count: Number.isInteger(l.exercise_count) ? l.exercise_count : l.exercises.length,
+        word_count: Number.isInteger(l.word_count) ? l.word_count : 0,
+        available_times: Array.isArray(l.available_times) ? l.available_times : [],
+        available_forms: Array.isArray(l.available_forms) ? l.available_forms : [],
+      }));
+  }
 
   if (raw.vocab_packs && typeof raw.vocab_packs === "object" && !Array.isArray(raw.vocab_packs)) {
     for (const [lid, list] of Object.entries(raw.vocab_packs)) {
@@ -197,7 +223,8 @@ function hydrateState(raw) {
 
   base.active_tab = typeof raw.active_tab === "string" ? raw.active_tab : base.active_tab;
   base.last_lesson_id =
-    typeof raw.last_lesson_id === "number" && Number.isFinite(raw.last_lesson_id)
+    (typeof raw.last_lesson_id === "number" && Number.isFinite(raw.last_lesson_id)) ||
+    (typeof raw.last_lesson_id === "string" && raw.last_lesson_id.trim().length > 0)
       ? raw.last_lesson_id
       : null;
 
@@ -390,7 +417,7 @@ export function recordAnswer(state, lessonId, exerciseKey, isCorrect, { reviewMi
   }
 
   entry.updated_at = now.toISOString();
-  state.last_lesson_id = Number(lessonId);
+  state.last_lesson_id = typeof lessonId === "string" && lessonId.startsWith("u_") ? lessonId : Number(lessonId);
   updateStreakAndDaily(state, now);
   return computeLessonStats(state, lessonId);
 }
@@ -414,7 +441,7 @@ export function resetLessonProgress(state, lessonId) {
   } else {
     delete state.lessons[key];
   }
-  if (state.last_lesson_id === Number(lessonId)) {
+  if (String(state.last_lesson_id) === key) {
     state.last_lesson_id = null;
   }
 }
@@ -425,13 +452,16 @@ export function getTodayCount(state, now = new Date()) {
   return state.daily.count;
 }
 
-export function getGlobalStats(state, totalLessons = 22) {
+export function getGlobalStats(state, totalLessonsOrIds = 22) {
+  const ids = Array.isArray(totalLessonsOrIds)
+    ? totalLessonsOrIds
+    : Array.from({ length: totalLessonsOrIds }, (_, i) => i + 1);
   let totalAnswered = 0;
   let totalCorrect = 0;
   let masteredCount = 0;
   let startedCount = 0;
   let mistakesTotal = 0;
-  for (let id = 1; id <= totalLessons; id++) {
+  for (const id of ids) {
     const s = computeLessonStats(state, id);
     totalAnswered += s.totalAnswered;
     totalCorrect += s.totalCorrect;
@@ -455,11 +485,77 @@ export function getGlobalStats(state, totalLessons = 22) {
 
 function ensureCustomData(state) {
   if (!state.custom_data || typeof state.custom_data !== "object") {
-    state.custom_data = { vocab_packs: {}, exercise_packs: {} };
+    state.custom_data = { lessons: [], vocab_packs: {}, exercise_packs: {} };
   }
+  if (!Array.isArray(state.custom_data.lessons)) state.custom_data.lessons = [];
   if (!state.custom_data.vocab_packs) state.custom_data.vocab_packs = {};
   if (!state.custom_data.exercise_packs) state.custom_data.exercise_packs = {};
   return state.custom_data;
+}
+
+export function getCustomLessons(state) {
+  return ensureCustomData(state).lessons;
+}
+
+export function addCustomLesson(state, lessonData, { builtinCount = 22 } = {}) {
+  const cd = ensureCustomData(state);
+  const nextNum = builtinCount + cd.lessons.length + 1;
+  const id = generateId("u");
+  const wordCount = Number.isInteger(lessonData.word_count)
+    ? lessonData.word_count
+    : (lessonData.vocabulary || []).reduce(
+        (sum, sub) => sum + (sub.groups || []).reduce((gs, g) => gs + (g.words || []).length, 0),
+        0
+      );
+  const lesson = {
+    id,
+    name: String(lessonData.name || "").trim() || `Урок ${nextNum}`,
+    title: String(lessonData.title || "Новый урок").trim(),
+    source: String(lessonData.source || "AI").trim().slice(0, 12) || "AI",
+    is_custom: true,
+    created_at: new Date().toISOString(),
+    about_html: typeof lessonData.about_html === "string" ? lessonData.about_html : "",
+    hint_html: typeof lessonData.hint_html === "string" ? lessonData.hint_html : "",
+    hints: lessonData.hints && typeof lessonData.hints === "object" ? lessonData.hints : {},
+    vocabulary: Array.isArray(lessonData.vocabulary) ? lessonData.vocabulary : [],
+    word_bank: lessonData.word_bank && typeof lessonData.word_bank === "object" ? lessonData.word_bank : { groups: [], items: [] },
+    exercises: Array.isArray(lessonData.exercises) ? lessonData.exercises : [],
+    exercise_count: Array.isArray(lessonData.exercises) ? lessonData.exercises.length : 0,
+    word_count: wordCount,
+    available_times: Array.isArray(lessonData.available_times) ? lessonData.available_times : [],
+    available_forms: Array.isArray(lessonData.available_forms) ? lessonData.available_forms : [],
+  };
+  cd.lessons.push(lesson);
+  return lesson;
+}
+
+export function deleteCustomLesson(state, lessonId) {
+  const cd = ensureCustomData(state);
+  const lid = String(lessonId);
+  cd.lessons = cd.lessons.filter((l) => String(l.id) !== lid);
+
+  // Remove associated packs
+  const vpList = cd.vocab_packs[lid] || [];
+  for (const vp of vpList) {
+    const vpPrefix = `vp:${vp.id}:`;
+    for (const k of Object.keys(state.vocab_srs)) {
+      if (k.startsWith(vpPrefix)) delete state.vocab_srs[k];
+    }
+  }
+  delete cd.vocab_packs[lid];
+  delete cd.exercise_packs[lid];
+
+  // Remove built-in SRS entries for this lesson
+  const srsPrefix = `${lid}:`;
+  for (const k of Object.keys(state.vocab_srs)) {
+    if (k.startsWith(srsPrefix)) delete state.vocab_srs[k];
+  }
+
+  // Remove progress entry
+  delete state.lessons[lid];
+  if (String(state.last_lesson_id) === lid) {
+    state.last_lesson_id = null;
+  }
 }
 
 export function getLessonVocabPacks(state, lessonId) {
