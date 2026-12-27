@@ -1,0 +1,32 @@
+{
+  "name": "Полиглот + IELTS — Тренажёр английского",
+  "short_name": "Полиглот",
+  "description": "Автономный офлайн-тренажёр английского языка: 22 урока (база Полиглот 4.53 + 3.23 + IELTS), экзамен, словарь с SRS и справочник.",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FFFFFF",
+  "theme_color": "#03A9F4",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

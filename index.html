@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#01579B" id="meta-theme-color" />
+  <meta name="description" content="Автономный офлайн-тренажёр английского языка в стиле Полиглот 4.53 + IELTS: 22 урока, экзамен, словарь с SRS и справочник." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Полиглот" />
+  <title>Полиглот + IELTS</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Loading placeholder before ES modules hydrate -->
+    <div class="boot-loader">
+      <div class="boot-spinner"></div>
+      <p>Загрузка базы уроков…</p>
+    </div>
+  </div>
+
+  <!-- Modal / Sheet root -->
+  <div id="overlay-root" class="overlay-root" aria-hidden="true"></div>
+
+  <!-- Hidden file input for JSON backup import -->
+  <input type="file" id="backup-file-input" accept="application/json,.json" hidden />
+
+  <!-- Hidden file input for custom pack import (.txt, .csv, .tsv, .json) -->
+  <input type="file" id="pack-file-input" accept=".txt,.csv,.tsv,.json,text/plain,text/csv,application/json" hidden />
+
+  <!-- Toast notifications -->
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
