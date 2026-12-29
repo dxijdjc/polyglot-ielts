@@ -975,8 +975,13 @@ function highlightTimeFormCell(html, time, form) {
  * @param {object} reference - core.json -> reference
  * @param {string} [engRaw] - optional exercise text for Lesson 13 appearance detection
  */
-export function renderHintHtml(template, meta = {}, reference = {}, engRaw = "") {
-  if (!template) return "<p>Подсказка для этого задания пока недоступна.</p>";
+export function renderHintHtml(template, meta = {}, reference = {}, engRaw = "", options = {}) {
+  const lang = options?.lang === "uk" ? "uk" : "ru";
+  if (!template) {
+    return lang === "uk"
+      ? "<p>Підказка для цього завдання поки недоступна.</p>"
+      : "<p>Подсказка для этого задания пока недоступна.</p>";
+  }
   let html = template;
 
   // 1. Highlight time/form grid cell (cell_RC or cel_RC)
@@ -995,7 +1000,14 @@ export function renderHintHtml(template, meta = {}, reference = {}, engRaw = "")
     const v3 = escapeHtml(verbObj.v3 || verbObj.past || verbObj.base + "ed");
     const ving = escapeHtml(verbObj.ing || deriveIngForm(verbObj.base));
     const isRegular = !verbObj.v3 && /ed$/i.test(verbObj.past || "");
-    const verbForm = isRegular ? "правильный глагол" : "неправильный глагол";
+    const verbForm =
+      lang === "uk"
+        ? isRegular
+          ? "правильне дієслово"
+          : "неправильне дієслово"
+        : isRegular
+        ? "правильный глагол"
+        : "неправильный глагол";
 
     html = html
       .replace(/\$verb_form\b/g, verbForm)
@@ -1007,7 +1019,7 @@ export function renderHintHtml(template, meta = {}, reference = {}, engRaw = "")
   } else if (meta.v) {
     const base = escapeHtml(meta.v);
     html = html
-      .replace(/\$verb_form\b/g, "глагол")
+      .replace(/\$verb_form\b/g, lang === "uk" ? "дієслово" : "глагол")
       .replace(/\$verb1\b/g, base + "s")
       .replace(/\$verb2\b/g, base + "ed")
       .replace(/\$verb3\b/g, base + "ed")
@@ -1016,7 +1028,7 @@ export function renderHintHtml(template, meta = {}, reference = {}, engRaw = "")
   } else {
     // Fallback sensible defaults so no raw $verb leaks
     html = html
-      .replace(/\$verb_form\b/g, "глагол")
+      .replace(/\$verb_form\b/g, lang === "uk" ? "дієслово" : "глагол")
       .replace(/\$verb1\b/g, "studies")
       .replace(/\$verb2\b/g, "studied")
       .replace(/\$verb3\b/g, "studied")
@@ -1052,9 +1064,9 @@ export function renderHintHtml(template, meta = {}, reference = {}, engRaw = "")
       .replace(/\$EngAdjective1\b/g, "cold")
       .replace(/\$EngAdjective2\b/g, "colder")
       .replace(/\$EngAdjective3\b/g, "coldest")
-      .replace(/\$RusAdjective1\b/g, "холодный")
-      .replace(/\$RusAdjective2\b/g, "холоднее")
-      .replace(/\$RusAdjective3\b/g, "самый холодный");
+      .replace(/\$RusAdjective1\b/g, lang === "uk" ? "холодний" : "холодный")
+      .replace(/\$RusAdjective2\b/g, lang === "uk" ? "холодніший" : "холоднее")
+      .replace(/\$RusAdjective3\b/g, lang === "uk" ? "найхолодніший" : "самый холодный");
   }
 
   // Also ensure $EngAdjective1 for lesson13_hint_weather when both present
@@ -1097,21 +1109,21 @@ export function getFirstLetterHint(engRaw) {
 }
 
 const TIME_LABELS = {
-  Future: "Будущее",
-  Present: "Настоящее",
-  Past: "Прошедшее",
+  ru: { Future: "Будущее", Present: "Настоящее", Past: "Прошедшее" },
+  uk: { Future: "Майбутнє", Present: "Теперішнє", Past: "Минуле" },
 };
 
 const FORM_LABELS = {
-  Question: "Вопрос",
-  Positive: "Утверждение",
-  Negative: "Отрицание",
+  ru: { Question: "Вопрос", Positive: "Утверждение", Negative: "Отрицание" },
+  uk: { Question: "Питання", Positive: "Ствердження", Negative: "Заперечення" },
 };
 
-export function formatTimeLabel(t) {
-  return TIME_LABELS[t] || t || "";
+export function formatTimeLabel(t, lang = "ru") {
+  const dict = TIME_LABELS[lang === "uk" ? "uk" : "ru"];
+  return dict[t] || t || "";
 }
 
-export function formatFormLabel(f) {
-  return FORM_LABELS[f] || f || "";
+export function formatFormLabel(f, lang = "ru") {
+  const dict = FORM_LABELS[lang === "uk" ? "uk" : "ru"];
+  return dict[f] || f || "";
 }

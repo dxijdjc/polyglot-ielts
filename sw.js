@@ -1,4 +1,4 @@
-const CACHE_NAME = "polyglot-ielts-v4";
+const CACHE_NAME = "polyglot-ielts-v5";
 
 const PRECACHE_URLS = [
   "./",
@@ -6,12 +6,15 @@ const PRECACHE_URLS = [
   "./manifest.json",
   "./css/app.css",
   "./js/engine.js",
+  "./js/i18n.js",
   "./js/packs.js",
   "./js/storage.js",
   "./js/tts.js",
   "./js/app.js",
   "./data/core.json",
   "./data/exercises.json",
+  "./data/core.uk.json",
+  "./data/exercises.uk.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/icon-maskable-512.png",

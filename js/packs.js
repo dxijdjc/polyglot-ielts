@@ -10,13 +10,19 @@ const TIME_MAP = {
   fut: "Future",
   буд: "Future",
   будущее: "Future",
+  майб: "Future",
+  майбутнє: "Future",
   present: "Present",
   pres: "Present",
   наст: "Present",
   настоящее: "Present",
+  теп: "Present",
+  теперішнє: "Present",
   past: "Past",
   прош: "Past",
   прошедшее: "Past",
+  мин: "Past",
+  минуле: "Past",
 };
 
 const FORM_MAP = {
@@ -25,14 +31,20 @@ const FORM_MAP = {
   affirmative: "Positive",
   утв: "Positive",
   утверждение: "Positive",
+  ств: "Positive",
+  ствердження: "Positive",
   negative: "Negative",
   neg: "Negative",
   отр: "Negative",
   отрицание: "Negative",
+  зап: "Negative",
+  заперечення: "Negative",
   question: "Question",
   q: "Question",
   вопр: "Question",
   вопрос: "Question",
+  пит: "Question",
+  питання: "Question",
 };
 
 /**
@@ -792,3 +804,123 @@ export const SAMPLE_LESSON_JSON = JSON.stringify(
   null,
   2
 );
+
+export const SAMPLE_VOCAB_TEXT_UK = `# Формат: англійське слово; переклад; група (необов'язково)
+deadline; крайній термін; Робота
+schedule; розклад; Робота
+commute; добиратися до роботи; Повсякденне
+convenient; зручний; Прикметники
+improve; покращувати; Дієслова`;
+
+export const SAMPLE_EXERCISES_TEXT_UK = `# Формат: англійський шаблон; український переклад; альт1 | альт2; час; форма
+# Підтримуються дужки: {пастка}  [одна плитка]  (вар1, вар2)
+I always {am} check my schedule.; Я завжди перевіряю свій розклад.; ; Present; Positive
+Did you (finish, complete) the task [on time]?; Ти завершив завдання вчасно?; ; Past; Question
+We [won't] miss the deadline.; Ми не пропустимо дедлайн.; We will not miss the deadline.; Future; Negative`;
+
+export const AI_LESSON_PROMPT_UK = `Згенеруй один валідний JSON-файл уроку для застосунку «Поліглот + IELTS».
+Поверни ТІЛЬКИ чистий JSON (без пояснень і без markdown-коментарів усередині JSON).
+
+Тема уроку: [ВСТАВТЕ ТЕМУ, наприклад: Second Conditional та I wish]
+Кількість вправ: [наприклад: 40]
+Кількість слів у словнику: [наприклад: 20]
+
+Потрібна схема JSON:
+{
+  "type": "polyglot-lesson",
+  "schema_version": 1,
+  "title": "Коротка назва теми українською",
+  "source": "AI",
+  "about_html": "<h3>Заголовок</h3><p>Зрозуміле пояснення правила українською.</p><table class=\\"main\\"><tr><th>Випадок</th><th>Формула</th><th>Приклад</th></tr><tr><td>...</td><td><b>...</b></td><td>... <rus>переклад</rus></td></tr></table>",
+  "hint_html": "<h4>Коротка шпаргалка</h4><p>Формула з <red>виділенням</red> і прикладом.</p>",
+  "hints": {
+    "main_hint": "<h4>Підказка</h4><p>...</p>"
+  },
+  "vocabulary": [
+    { "e": "wish", "r": "бажати, шкодувати", "group": "Дієслова" }
+  ],
+  "word_bank": {
+    "groups": [["if", "would", "were", "had"]],
+    "items": [{ "k": "would", "v": ["will", "did", "was"] }]
+  },
+  "exercises": [
+    [
+      "If I (were, was) {will} rich, I [would buy] a house.",
+      "Якби я був багатим, я б купив будинок.",
+      { "t": "Present", "f": "Positive", "a": ["If I were wealthy, I would buy a house."], "h": "main_hint" }
+    ]
+  ]
+}
+
+Правила DSL для поля exercises[i][0]:
+- {слово} — слово-пастка (distractor), НЕ входить до правильної відповіді, потрапить у банк зайвих плиток.
+- [кілька слів] — групування на одній плитці (наприклад, [would be]).
+- (варіант1, варіант2) — допустимі синоніми; _ означає необов'язкове слово, наприклад (yet, _).
+- Усі дужки [], (), {} мають бути суворо парними!
+- Допустимі значення "t": "Future" | "Present" | "Past" (можна опустити).
+- Допустимі значення "f": "Question" | "Positive" | "Negative" (можна опустити).
+- "a" — масив альтернативних правильних відповідей (необов'язково).
+- В HTML дозволені класи .main і теги <rus>сірий переклад</rus>, <red>червоний акцент</red>. Не використовуй <script> або стилі.`;
+
+export const SAMPLE_LESSON_JSON_UK = JSON.stringify(
+  {
+    type: "polyglot-lesson",
+    schema_version: 1,
+    title: "Second Conditional (уявні ситуації)",
+    source: "IELTS",
+    about_html: `<h3>Second Conditional</h3>
+<p>Використовується для уявних або малоймовірних ситуацій у теперішньому та майбутньому.</p>
+<table class="main">
+  <tr><th>Умова (if-частина)</th><th>Результат</th></tr>
+  <tr><td>If + <red>Past Simple</red> (V2 / were)</td><td><red>would + V</red></td></tr>
+</table>
+<p><b>Правило:</b> після <i>if</i> не ставте <i>would</i>! З <i>I/he/she</i> в IELTS бажано вживати <b>were</b>: <i>If I <b>were</b> you, I <b>would</b> accept the offer.</i></p>`,
+    hint_html: `<h4>Second Conditional — шпаргалка</h4>
+<table class="main">
+  <tr><td><b>If + Past Simple</b> <rus>(без would!)</rus></td><td><b>would / wouldn't + V</b></td></tr>
+</table>
+<p>Приклад: <i>If I had more time, I would learn Spanish.</i></p>`,
+    vocabulary: [
+      { e: "if", r: "якби", group: "Сполучники" },
+      { e: "would", r: "б / би (допоміжне)", group: "Дієслова" },
+      { e: "offer", r: "пропозиція", group: "Іменники" },
+      { e: "abroad", r: "за кордоном / за кордон", group: "Прислівники" },
+      { e: "invest", r: "інвестувати", group: "Дієслова" },
+    ],
+    word_bank: {
+      groups: [["if", "would", "wouldn't", "will", "were", "was", "had"]],
+      items: [
+        { k: "would", v: ["will", "did", "was"] },
+        { k: "were", v: ["am", "is", "will"] },
+        { k: "had", v: ["have", "has", "would"] },
+      ],
+    },
+    exercises: [
+      ["If I {would} had more time, I would read every day.", "Якби в мене було більше часу, я б читав щодня.", { t: "Present", f: "Positive" }],
+      ["If I (were, was) {will} you, I would accept the offer.", "На твоєму місці я б прийняв пропозицію.", { t: "Present", f: "Positive" }],
+      ["She would move abroad if she {would} found a job.", "Вона б переїхала за кордон, якби знайшла роботу.", { t: "Present", f: "Positive" }],
+      ["What would you do if you {would} won a million?", "Що б ти зробив, якби виграв мільйон?", { t: "Present", f: "Question" }],
+      ["I wouldn't buy that car if I (were, was) you.", "Я б не купував ту машину на твоєму місці.", { t: "Present", f: "Negative" }],
+      ["We would invest more if taxes {would} were lower.", "Ми б інвестували більше, якби податки були нижчими.", { t: "Present", f: "Positive" }],
+    ],
+  },
+  null,
+  2
+);
+
+export function getPackSamples(lang = "ru") {
+  if (lang === "uk") {
+    return {
+      vocabText: SAMPLE_VOCAB_TEXT_UK,
+      exercisesText: SAMPLE_EXERCISES_TEXT_UK,
+      aiPrompt: AI_LESSON_PROMPT_UK,
+      lessonJson: SAMPLE_LESSON_JSON_UK,
+    };
+  }
+  return {
+    vocabText: SAMPLE_VOCAB_TEXT,
+    exercisesText: SAMPLE_EXERCISES_TEXT,
+    aiPrompt: AI_LESSON_PROMPT,
+    lessonJson: SAMPLE_LESSON_JSON,
+  };
+}

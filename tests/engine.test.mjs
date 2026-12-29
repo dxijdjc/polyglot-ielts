@@ -12,7 +12,15 @@ import {
   buildTileBank,
   renderHintHtml,
   getFirstLetterHint,
+  formatTimeLabel,
+  formatFormLabel,
 } from "../js/engine.js";
+
+import {
+  SUPPORTED_LANGS,
+  normalizeLang,
+  t,
+} from "../js/i18n.js";
 
 import {
   createDefaultState,
@@ -54,6 +62,7 @@ import {
   parseFullLessonJson,
   serializeFullLessonJson,
   SAMPLE_LESSON_JSON,
+  getPackSamples,
 } from "../js/packs.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -479,4 +488,157 @@ test("full custom lesson import/export, HTML sanitization, CRUD, and backup roun
   assert.equal(st.lessons[created.id], undefined);
   assert.equal(st.vocab_srs[`${created.id}:if`], undefined);
   assert.equal(st.last_lesson_id, null);
+});
+
+test("i18n helpers normalize language, interpolate variables, and localize engine labels/hints", () => {
+  assert.deepEqual(SUPPORTED_LANGS, ["ru", "uk"]);
+  assert.equal(normalizeLang("uk"), "uk");
+  assert.equal(normalizeLang("ru"), "ru");
+  assert.equal(normalizeLang("en"), "ru");
+
+  assert.equal(t("ru", "tab_lessons"), "Уроки");
+  assert.equal(t("uk", "tab_exam"), "Іспит");
+  assert.equal(t("uk", "tab_vocab"), "Словник");
+  assert.equal(t("uk", "tab_ref"), "Довідник");
+  assert.equal(t("uk", "mastered_ratio", { done: 5, total: 22 }), "5 / 22 засвоєно");
+
+  assert.equal(formatTimeLabel("Future", "uk"), "Майбутнє");
+  assert.equal(formatTimeLabel("Present", "uk"), "Теперішнє");
+  assert.equal(formatTimeLabel("Past", "uk"), "Минуле");
+  assert.equal(formatFormLabel("Question", "uk"), "Питання");
+  assert.equal(formatFormLabel("Positive", "uk"), "Ствердження");
+  assert.equal(formatFormLabel("Negative", "uk"), "Заперечення");
+
+  const coreUk = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "core.uk.json"), "utf-8"));
+  const mergedRefUk = {
+    ...core.reference,
+    verbs: core.reference.verbs.map((v) => ({ ...v, rus: coreUk.reference.verbs?.[v.base] || v.rus })),
+    lesson13_adjectives: core.reference.lesson13_adjectives.map((a) => ({
+      ...a,
+      rus: coreUk.reference.lesson13_adjectives?.[a.name] || a.rus,
+    })),
+  };
+  const tplUk = coreUk.html_docs["help_verb"];
+  assert.ok(tplUk, "Ukrainian hint template help_verb should exist");
+  const hintUk = renderHintHtml(
+    tplUk,
+    { t: "Present", f: "Question", v: "study", h: "help_verb" },
+    mergedRefUk,
+    "Do you study?",
+    { lang: "uk" }
+  );
+  assert.ok(hintUk.includes("Питання"));
+  assert.ok(hintUk.includes("study"));
+  assert.ok(hintUk.includes("cell_21 current"));
+  assert.ok(!/\$[a-zA-Z0-9_]+/.test(hintUk), "Rendered Ukrainian hint must not leave raw placeholders");
+
+  const tpl14Uk = coreUk.html_docs["lesson14_hint"];
+  const hint14Reg = renderHintHtml(tpl14Uk, { t: "Present", f: "Positive", v: "study" }, mergedRefUk, "", { lang: "uk" });
+  const hint14Irreg = renderHintHtml(tpl14Uk, { t: "Present", f: "Positive", v: "see" }, mergedRefUk, "", { lang: "uk" });
+  assert.ok(hint14Reg.includes("правильне дієслово"));
+  assert.ok(hint14Irreg.includes("неправильне дієслово"));
+  assert.equal(mergedRefUk.verbs.find((v) => v.base === "study")?.rus, "вивчати");
+});
+
+test("packs parser accepts Ukrainian time/form aliases and getPackSamples returns localized samples", () => {
+  const ukSamples = getPackSamples("uk");
+  assert.ok(ukSamples.vocabText.includes("покращувати"));
+  assert.ok(ukSamples.exercisesText.includes("Перевіряю") || ukSamples.exercisesText.includes("перевіряю"));
+  assert.ok(ukSamples.aiPrompt.includes("Українською") || ukSamples.aiPrompt.includes("українською"));
+  assert.ok(ukSamples.lessonJson.includes("Second Conditional (уявні ситуації)"));
+
+  const exRes = parseExercisesText(ukSamples.exercisesText);
+  assert.equal(exRes.ok, true);
+  assert.equal(exRes.skipped.length, 0);
+  assert.equal(exRes.items.length, 3);
+  assert.equal(exRes.items[0][2].t, "Present");
+  assert.equal(exRes.items[0][2].f, "Positive");
+
+  const customUk = parseExercisesText(
+    "Do you work every day?; Ти працюєш щодня?; ; теп; пит\nHe {will} not come.; Він не прийде.; ; майб; зап\nThey traveled.; Вони подорожували.; ; мин; ств"
+  );
+  assert.equal(customUk.ok, true);
+  assert.equal(customUk.skipped.length, 0);
+  assert.deepEqual(
+    customUk.items.map((x) => [x[2].t, x[2].f]),
+    [
+      ["Present", "Question"],
+      ["Future", "Negative"],
+      ["Past", "Positive"],
+    ]
+  );
+
+  const vRes = parseVocabText(ukSamples.vocabText);
+  assert.equal(vRes.ok, true);
+  assert.equal(vRes.words.length, 5);
+});
+
+test("storage preserves settings.lang across defaults and backup round-trip", () => {
+  const st = createDefaultState();
+  assert.equal(st.settings.lang, "ru");
+  st.settings.lang = "uk";
+  recordAnswer(st, "1", 0, true);
+
+  const backup = exportBackupPayload(st);
+  const restored = validateBackupPayload(backup);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.state.settings.lang, "uk");
+  assert.equal(restored.state.lessons["1"].total_answered, 1);
+  assert.deepEqual(restored.state.lessons["1"].history, [1]);
+});
+
+test("Ukrainian data overlays (core.uk.json & exercises.uk.json) match baseline structure and counts", () => {
+  const coreUk = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "core.uk.json"), "utf-8"));
+  const exercisesUk = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "exercises.uk.json"), "utf-8"));
+
+  assert.equal(Object.keys(coreUk.lessons).length, 22);
+  let totalUkVocab = 0;
+  for (const lesson of core.lessons) {
+    const id = String(lesson.id);
+    const ukLesson = coreUk.lessons[id];
+    assert.ok(ukLesson, `Missing UK lesson ${id}`);
+    assert.ok(ukLesson.name && ukLesson.title, `Lesson ${id} missing name/title`);
+    assert.equal(ukLesson.vocabulary.length, lesson.vocabulary.length, `Vocab sub-dict count mismatch in lesson ${id}`);
+    for (let s = 0; s < lesson.vocabulary.length; s++) {
+      const ruSub = lesson.vocabulary[s];
+      const ukSub = ukLesson.vocabulary[s];
+      assert.equal(ukSub.groups.length, ruSub.groups.length, `Group count mismatch in lesson ${id} sub ${s}`);
+      for (let g = 0; g < ruSub.groups.length; g++) {
+        const ruWords = ruSub.groups[g].words;
+        const ukWords = ukSub.groups[g].words;
+        assert.equal(ukWords.length, ruWords.length, `Word count mismatch in lesson ${id} g ${g}`);
+        for (let i = 0; i < ruWords.length; i++) {
+          assert.equal(ukWords[i].e, ruWords[i].e);
+          assert.ok(String(ukWords[i].r || "").trim().length > 0);
+          totalUkVocab++;
+        }
+      }
+    }
+  }
+  assert.equal(totalUkVocab, 836);
+
+  assert.equal(Object.keys(coreUk.html_docs).length, Object.keys(core.html_docs).length);
+  for (const [key, ruHtml] of Object.entries(core.html_docs)) {
+    const ukHtml = coreUk.html_docs[key];
+    assert.ok(ukHtml && ukHtml.trim().length > 0, `Missing UK html doc ${key}`);
+    const ruPlaceholders = new Set(ruHtml.match(/\$[a-zA-Z0-9_]+/g) || []);
+    const ukPlaceholders = new Set(ukHtml.match(/\$[a-zA-Z0-9_]+/g) || []);
+    assert.deepEqual([...ukPlaceholders].sort(), [...ruPlaceholders].sort(), `Placeholder mismatch in ${key}`);
+  }
+
+  assert.equal(coreUk.reference.day_phrases.length, core.reference.day_phrases.length);
+  assert.equal(coreUk.reference.quotes.length, core.reference.quotes.length);
+
+  let totalUkEx = 0;
+  for (const [id, list] of Object.entries(exercises.lessons)) {
+    const ukList = exercisesUk.lessons[id];
+    assert.ok(Array.isArray(ukList), `Missing UK exercises for lesson ${id}`);
+    assert.equal(ukList.length, list.length, `Exercise count mismatch in lesson ${id}`);
+    for (let i = 0; i < ukList.length; i++) {
+      assert.equal(typeof ukList[i], "string");
+      assert.ok(ukList[i].trim().length > 0, `Empty UK exercise at lesson ${id}#${i}`);
+      totalUkEx++;
+    }
+  }
+  assert.equal(totalUkEx, 9259);
 });

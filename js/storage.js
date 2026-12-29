@@ -23,6 +23,7 @@ const SRS_INTERVALS_MS = {
 
 export function createDefaultSettings() {
   return {
+    lang: "ru",                  // "ru" | "uk"
     theme: "system",             // "system" | "light" | "dark"
     default_mode: "tiles",       // "tiles" | "keyboard"
     auto_check: false,
@@ -244,6 +245,7 @@ function hydrateState(raw) {
 
   if (raw.settings && typeof raw.settings === "object") {
     base.settings = { ...createDefaultSettings(), ...raw.settings };
+    base.settings.lang = base.settings.lang === "uk" ? "uk" : "ru";
   }
 
   base.custom_data = hydrateCustomData(raw.custom_data);
